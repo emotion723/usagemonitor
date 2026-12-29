@@ -879,8 +879,10 @@ fn decode_utf16le(bytes: &[u8]) -> Option<String> {
     };
     Some(String::from_utf16_lossy(
         &body
-            .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&chunk| u16::from_le_bytes(chunk))
             .collect::<Vec<_>>(),
     ))
 }
@@ -890,7 +892,9 @@ fn looks_like_utf16le(bytes: &[u8]) -> bool {
     let units = sample_len / 2;
     units > 0
         && bytes[..sample_len]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .filter(|chunk| chunk[1] == 0)
             .count()
             * 2
@@ -1358,9 +1362,8 @@ mod tests {
     }
 
     #[test]
-    fn scoped_limits_survive_cache_and_reach_custom_theme_bindings() {
+    fn scoped_limits_survive_cache_round_trip() {
         use crate::providers::ProviderId;
-        use crate::theme_engine::{evaluate, format_template, Canvas, DataContext, ThemeRuntime};
         let usage = usage_from_json(
             r#"{"five_hour":{"utilization":29},"seven_day":{"utilization":26},"limits":[{"kind":"weekly_scoped","percent":43,"is_active":true,"scope":{"model":{"id":null,"display_name":"Fable"}}}]}"#,
         );
@@ -1368,38 +1371,11 @@ mod tests {
         let json = serde_json::to_string(&data).unwrap();
         let cached: crate::models::AppUsageData = serde_json::from_str(&json).unwrap();
         assert_eq!(data, cached);
-        let context = DataContext::from_usage_with_runtime(
-            Some(&cached),
-            &Canvas::default(),
-            ThemeRuntime::default().with_countdown(true),
-        );
-        for key in [
-            "claude.limits.weekly_scoped_fable",
-            "claude.model.fable",
-            "claude.scoped",
-        ] {
-            assert_eq!(
-                evaluate(&format!("{key}.percentage"), &context).unwrap(),
-                43.0
-            );
-            assert_eq!(evaluate(&format!("{key}.display"), &context).unwrap(), 57.0);
-            assert_eq!(
-                format_template(&format!("{{{key}.label}} {{{key}:usage_line}}"), &context),
-                "Fable 43%"
-            );
-            assert_eq!(
-                format_template(&format!("{{{key}.display:usage_badge}}"), &context),
-                "57%"
-            );
-        }
-        assert_eq!(
-            evaluate("claude.headline.percentage", &context).unwrap(),
-            29.0
-        );
-        assert_eq!(
-            evaluate("claude.weekly.percentage", &context).unwrap(),
-            26.0
-        );
+        let stored = cached.get(ProviderId::Claude).unwrap();
+        assert_eq!(stored.session.percentage, 29.0);
+        assert_eq!(stored.weekly.percentage, 26.0);
+        assert_eq!(stored.limits.len(), 1);
+        assert_eq!(stored.limits[0].usage.percentage, 43.0);
     }
 
     fn usage_from_json(json: &str) -> UsageData {

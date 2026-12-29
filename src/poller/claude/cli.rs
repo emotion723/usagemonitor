@@ -35,7 +35,7 @@ pub(super) fn wsl_command(distro: &str, args: &[&str]) -> Command {
         // Resolve and invoke the CLI inside this distribution for both the
         // version probe and refresh. Positional arguments preserve quoting.
         r#"export CLAUDE_CONFIG_DIR="$HOME/.claude"; if command -v claude >/dev/null 2>&1; then claude "$@"; elif [ -x "$HOME/.local/bin/claude" ]; then "$HOME/.local/bin/claude" "$@"; else exit 127; fi"#,
-        "claude-code-usage-monitor",
+        "usage-monitor-lite",
     ]);
     command.args(args);
     configure_command(&mut command);
@@ -52,12 +52,73 @@ fn configure_command(command: &mut Command) {
         .stderr(Stdio::null());
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CliVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: bool,
+}
+
+impl CliVersion {
+    #[cfg(test)]
+    const fn new(major: u64, minor: u64, patch: u64) -> Self {
+        Self {
+            major,
+            minor,
+            patch,
+            pre: false,
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        let base = s.split('+').next()?;
+        let (core, pre) = match base.split_once('-') {
+            Some((core, pre)) if !pre.is_empty() => (core, true),
+            Some(_) => return None,
+            None => (base, false),
+        };
+        let mut parts = core.split('.');
+        let parse_num = |p: &str| {
+            (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| p.parse::<u64>().ok())
+                .flatten()
+        };
+        let major = parse_num(parts.next()?)?;
+        let minor = parse_num(parts.next()?)?;
+        let patch = parse_num(parts.next()?)?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            major,
+            minor,
+            patch,
+            pre,
+        })
+    }
+
+    fn at_least(&self, major: u64, minor: u64, patch: u64) -> bool {
+        (self.major, self.minor, self.patch, !self.pre) >= (major, minor, patch, true)
+    }
+}
+
+impl std::fmt::Display for CliVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if self.pre {
+            f.write_str("-pre")?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn refresh(mut version_command: Command, mut refresh_command: Command) -> bool {
     let Some(version) = read_version(&mut version_command, VERSION_TIMEOUT) else {
         diagnose::log("Skipping Claude token refresh: unable to determine the CLI version. Check the Claude CLI installation or sign in manually.");
         return false;
     };
-    if version >= semver::Version::new(2, 0, 63) {
+    if version.at_least(2, 0, 63) {
         refresh_command.arg("--no-session-persistence");
         diagnose::log(format!(
             "Refreshing Claude token with CLI version {version} without session persistence"
@@ -80,16 +141,16 @@ pub(super) fn refresh(mut version_command: Command, mut refresh_command: Command
     success
 }
 
-fn parse_version(output: &str) -> Option<semver::Version> {
+fn parse_version(output: &str) -> Option<CliVersion> {
     // Login shells can print a banner. Only accept a complete version line,
     // with the optional suffix emitted by the official Claude CLI.
     output.lines().rev().find_map(|line| {
         let line = line.trim();
-        semver::Version::parse(line.strip_suffix(" (Claude Code)").unwrap_or(line)).ok()
+        CliVersion::parse(line.strip_suffix(" (Claude Code)").unwrap_or(line))
     })
 }
 
-fn read_version(command: &mut Command, timeout: Duration) -> Option<semver::Version> {
+fn read_version(command: &mut Command, timeout: Duration) -> Option<CliVersion> {
     let start = Instant::now();
     let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
     let stdout = child.stdout.take()?;
@@ -138,7 +199,7 @@ mod tests {
             "2.0.63\n",
             "Welcome to Ubuntu 24.04\n2.0.63 (Claude Code)\n",
         ] {
-            assert_eq!(parse_version(output), Some(semver::Version::new(2, 0, 63)));
+            assert_eq!(parse_version(output), Some(CliVersion::new(2, 0, 63)));
         }
         for output in ["", "Claude not found", "2.0", "node 24.14.0", "v2.0.63"] {
             assert_eq!(parse_version(output), None, "{output}");

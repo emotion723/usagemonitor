@@ -1,7 +1,4 @@
-# Text files are stored with LF line endings in the repository, whatever the
-# committer's core.autocrlf setting. Checkouts use the platform default (CRLF on
-# Windows with core.autocrlf=true), so diffs show only real changes.
-# tests/Test-Repository.ps1 reports text files stored with CRLF.
+# Text files are stored with LF line endings in the repository.
 * text=auto
 
 # Batch files must use CRLF on every checkout.

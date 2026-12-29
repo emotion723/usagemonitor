@@ -98,6 +98,7 @@ impl ProviderAccounts {
 
     /// Adds an unmonitored account, or a monitored one when no other account
     /// is monitored, so an emptied list can be restored with one click.
+    #[cfg(test)]
     pub fn add(&mut self) {
         self.normalize();
         let enabled = !self.profiles.iter().any(|profile| profile.enabled);

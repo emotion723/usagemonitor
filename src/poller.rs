@@ -36,33 +36,24 @@ impl PollError {
         ) && !self.is_auth()
     }
 
-    pub fn message(self, language: crate::localization::LanguageId) -> String {
+    pub fn message_zh_tw(self) -> String {
         match self {
-            Self::AuthRequired => language.text("Login rejected; sign in again").into(),
-            Self::TokenExpired => language
-                .text("Login expired and could not be renewed; sign in again")
-                .into(),
-            Self::NoCredentials => language.text("No usable login found; sign in first").into(),
-            Self::RequestFailed => language
-                .text("Usage request failed; retrying at the next refresh")
-                .into(),
-            Self::NetworkError => language
-                .text("Service unreachable; retrying at the next refresh")
-                .into(),
-            Self::UnexpectedResponse => language
-                .text("Unexpected usage response; retrying at the next refresh")
-                .into(),
+            Self::AuthRequired => "登入已失效，請重新登入".into(),
+            Self::TokenExpired => "憑證已過期且無法更新，請重新登入".into(),
+            Self::NoCredentials => "找不到可用憑證，請先登入".into(),
+            Self::RequestFailed => "查詢用量失敗，將於下次自動重試".into(),
+            Self::NetworkError => "無法連線至服務，將於下次自動重試".into(),
+            Self::UnexpectedResponse => "伺服器回應異常，將於下次自動重試".into(),
             Self::HttpStatus(code) => {
                 let reason = ureq::http::StatusCode::from_u16(code)
                     .ok()
                     .and_then(|status| status.canonical_reason())
                     .unwrap_or("Request failed");
-                let action = if self.is_auth() {
-                    "Sign in again for this account"
+                if self.is_auth() {
+                    format!("HTTP {code}: {reason}（請重新登入）")
                 } else {
-                    "Retrying at the next refresh"
-                };
-                format!("HTTP {code}: {reason}. {}", language.text(action))
+                    format!("HTTP {code}: {reason}（將於下次重試）")
+                }
             }
         }
     }
@@ -176,30 +167,7 @@ pub fn carry_forward_failures(
     merged
 }
 
-#[cfg(test)]
-fn poll_with(
-    enabled_providers: ProviderSet,
-    mut poll_provider: impl FnMut(ProviderId) -> Result<UsageData, PollError>,
-) -> Result<AppUsageData, PollFailure> {
-    let results = enabled_providers
-        .iter()
-        .map(|provider| (provider, poll_provider(provider)))
-        .collect::<Vec<_>>();
-    merge_poll_results(enabled_providers, results)
-}
-
 const MAX_CONCURRENT_PROVIDER_POLLS: usize = 3;
-
-#[cfg(test)]
-fn poll_concurrently_with<F>(
-    enabled_providers: ProviderSet,
-    poll_provider: F,
-) -> Result<AppUsageData, PollFailure>
-where
-    F: Fn(ProviderId) -> Result<UsageData, PollError> + Sync,
-{
-    poll_concurrently_with_progress(enabled_providers, poll_provider, |_| {})
-}
 
 fn poll_concurrently_with_progress<F>(
     enabled_providers: ProviderSet,
@@ -283,11 +251,6 @@ mod antigravity;
 mod claude;
 mod claude_desktop;
 mod codex;
-mod copilot;
-mod cursor;
-mod grok;
-mod mistral;
-mod opencode;
 mod retry_after;
 mod windows_credentials;
 
@@ -299,7 +262,7 @@ struct ProviderPoller {
     credential_watch: fn(bool) -> CredentialWatchSnapshot,
 }
 
-const PROVIDER_POLLERS: [ProviderPoller; 8] = [
+const PROVIDER_POLLERS: [ProviderPoller; 3] = [
     ProviderPoller {
         id: ProviderId::Claude,
         poll: claude::poll_claude_code,
@@ -314,31 +277,6 @@ const PROVIDER_POLLERS: [ProviderPoller; 8] = [
         id: ProviderId::Antigravity,
         poll: antigravity::poll_antigravity,
         credential_watch: antigravity_credential_watch_snapshot,
-    },
-    ProviderPoller {
-        id: ProviderId::OpenCode,
-        poll: opencode::poll_opencode,
-        credential_watch: opencode::credential_watch_snapshot,
-    },
-    ProviderPoller {
-        id: ProviderId::Cursor,
-        poll: cursor::poll_cursor,
-        credential_watch: cursor::credential_watch_snapshot,
-    },
-    ProviderPoller {
-        id: ProviderId::Grok,
-        poll: grok::poll_grok,
-        credential_watch: grok::credential_watch_snapshot,
-    },
-    ProviderPoller {
-        id: ProviderId::Copilot,
-        poll: copilot::poll_copilot,
-        credential_watch: copilot::credential_watch_snapshot,
-    },
-    ProviderPoller {
-        id: ProviderId::Mistral,
-        poll: mistral::poll_mistral,
-        credential_watch: mistral::credential_watch_snapshot,
     },
 ];
 
@@ -598,13 +536,34 @@ fn usage_from_fixture(provider: ProviderId, body: &str) -> Option<UsageData> {
         ProviderId::Claude => claude::usage_from_fixture(body),
         ProviderId::Codex => codex::usage_from_fixture(body),
         ProviderId::Antigravity => antigravity::usage_from_fixture(body),
-        ProviderId::OpenCode => opencode::usage_from_fixture(body),
-        ProviderId::Cursor => cursor::usage_from_fixture(body),
-        ProviderId::Grok => grok::usage_from_fixture(body),
-        ProviderId::Copilot => copilot::usage_from_fixture(body),
-        ProviderId::Mistral => mistral::usage_from_fixture(body),
     }
 }
 
 #[cfg(test)]
-mod tests;
+mod lite_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_fixtures_parse_for_all_three_providers() {
+        let cases = [
+            (
+                ProviderId::Claude,
+                include_str!("poller/fixtures/claude.json"),
+            ),
+            (
+                ProviderId::Codex,
+                include_str!("poller/fixtures/codex.json"),
+            ),
+            (
+                ProviderId::Antigravity,
+                include_str!("poller/fixtures/antigravity.json"),
+            ),
+        ];
+        for (provider, fixture) in cases {
+            assert!(
+                usage_from_fixture(provider, fixture).is_some(),
+                "fixture failed to parse for {provider:?}"
+            );
+        }
+    }
+}

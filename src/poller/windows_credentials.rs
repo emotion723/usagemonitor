@@ -30,24 +30,7 @@ extern "system" {
         reserved_flags: u32,
         credential: *mut *mut CredentialW,
     ) -> i32;
-    fn CredEnumerateW(
-        filter: *const u16,
-        flags: u32,
-        count: *mut u32,
-        credentials: *mut *mut *mut CredentialW,
-    ) -> i32;
     fn CredFree(buffer: *mut c_void);
-}
-
-/// A generic Windows credential whose secret decoded as text.
-pub(super) struct StoredCredential {
-    pub target: String,
-    /// FILETIME of the last write, so callers can prefer the newest login.
-    pub last_written: u64,
-    /// Tools that keep several secrets under one target name, such as Python
-    /// `keyring`, tell them apart by user name.
-    pub user_name: Option<String>,
-    pub secret: String,
 }
 
 pub(super) fn read_generic(target: &str) -> Option<String> {
@@ -72,50 +55,6 @@ pub(super) fn read_generic(target: &str) -> Option<String> {
     secret
 }
 
-/// Every generic credential whose target starts with `prefix`. An empty
-/// result covers both "none stored" and "the vault could not be read".
-pub(super) fn enumerate_generic(prefix: &str) -> Vec<StoredCredential> {
-    let filter = wide(&format!("{prefix}*"));
-    let mut count = 0u32;
-    let mut credentials: *mut *mut CredentialW = std::ptr::null_mut();
-    // SAFETY: `filter` is NUL-terminated and outlives the call; `count` and `credentials`
-    // are live local out-pointers.
-    let ok = unsafe { CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut credentials) };
-    if ok == 0 || credentials.is_null() {
-        return Vec::new();
-    }
-
-    let mut found = Vec::new();
-    // SAFETY: CredEnumerateW succeeded, so `credentials` points to `count` credential
-    // pointers in one buffer that stays valid until the single CredFree at the end. Target
-    // and user names are NUL-terminated or null, and blobs match their sizes; owned copies
-    // are made first.
-    unsafe {
-        for &credential in std::slice::from_raw_parts(credentials, count as usize) {
-            let Some(credential) = credential.as_ref() else {
-                continue;
-            };
-            if credential.type_ != CRED_TYPE_GENERIC {
-                continue;
-            }
-            let (Some(target), Some(secret)) = (
-                wide_ptr_to_string(credential.target_name),
-                credential_secret(credential),
-            ) else {
-                continue;
-            };
-            found.push(StoredCredential {
-                target,
-                last_written: credential.last_written,
-                user_name: wide_ptr_to_string(credential.user_name),
-                secret,
-            });
-        }
-        CredFree(credentials as *mut c_void);
-    }
-    found
-}
-
 unsafe fn credential_secret(credential: &CredentialW) -> Option<String> {
     if credential.credential_blob_size == 0 || credential.credential_blob.is_null() {
         return None;
@@ -135,23 +74,14 @@ fn decode_secret(bytes: &[u8]) -> Option<String> {
         && bytes.iter().skip(1).step_by(2).all(|byte| *byte == 0)
     {
         let units = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
             .collect::<Vec<_>>();
         return String::from_utf16(&units).ok();
     }
     String::from_utf8(bytes.to_vec()).ok()
-}
-
-unsafe fn wide_ptr_to_string(value: *const u16) -> Option<String> {
-    if value.is_null() {
-        return None;
-    }
-    let mut length = 0;
-    while *value.add(length) != 0 {
-        length += 1;
-    }
-    String::from_utf16(std::slice::from_raw_parts(value, length)).ok()
 }
 
 fn wide(value: &str) -> Vec<u16> {

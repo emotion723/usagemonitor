@@ -1,5 +1,7 @@
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
+#[cfg(test)]
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -33,6 +35,7 @@ impl DiagnoseState {
         Ok(true)
     }
 
+    #[cfg(test)]
     fn disable(&self) {
         let file = self.file.lock();
         self.enabled.store(false, Ordering::Release);
@@ -53,6 +56,7 @@ impl DiagnoseState {
         }
     }
 
+    #[cfg(test)]
     fn try_write(&self, line: &[u8]) {
         if !self.enabled.load(Ordering::Acquire) {
             return;
@@ -70,7 +74,7 @@ impl DiagnoseState {
 static DIAGNOSE_STATE: DiagnoseState = DiagnoseState::new();
 
 pub fn log_path() -> PathBuf {
-    std::env::temp_dir().join("claude-code-usage-monitor.log")
+    std::env::temp_dir().join("usage-monitor-lite.log")
 }
 
 /// Record panics even when diagnostic recording is disabled.
@@ -104,7 +108,8 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// Only load the tail: long diagnostic sessions must not freeze the dashboard.
+/// Only load the tail to keep diagnostic log reads bounded.
+#[cfg(test)]
 pub fn read_tail(path: &std::path::Path, max_bytes: u64) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
@@ -127,10 +132,6 @@ pub fn init() -> Result<PathBuf, String> {
     init_file(false)
 }
 
-pub fn init_append() -> Result<PathBuf, String> {
-    init_file(true)
-}
-
 fn init_file(append: bool) -> Result<PathBuf, String> {
     let path = log_path();
     if !DIAGNOSE_STATE.enable(&path, append)? {
@@ -151,8 +152,6 @@ fn init_file(append: bool) -> Result<PathBuf, String> {
 }
 
 fn open_log(path: &std::path::Path, append: bool) -> std::io::Result<File> {
-    // Both processes must always append, even after a --diagnose reset.
-    // A plain write handle would overwrite lines appended by the dashboard.
     if !append {
         File::create(path)?;
     }
@@ -163,24 +162,12 @@ pub fn is_enabled() -> bool {
     DIAGNOSE_STATE.enabled.load(Ordering::Acquire)
 }
 
-pub fn disable() {
-    log("diagnostic recording disabled");
-    DIAGNOSE_STATE.disable();
-}
-
 pub fn log(message: impl AsRef<str>) {
     if !is_enabled() {
         return;
     }
 
     DIAGNOSE_STATE.write(format_line(message.as_ref()).as_bytes());
-}
-
-/// Best-effort recovery logging: skip a busy logger instead of waiting on it.
-pub fn log_recovery(message: impl AsRef<str>) {
-    if is_enabled() {
-        DIAGNOSE_STATE.try_write(format_line(message.as_ref()).as_bytes());
-    }
 }
 
 fn format_line(message: &str) -> String {

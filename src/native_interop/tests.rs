@@ -2,7 +2,7 @@
 
 use super::*;
 use std::cell::RefCell;
-use windows::Win32::Foundation::LRESULT;
+use windows::Win32::Foundation::{LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 fn monitor(index: isize, rect: RECT, primary: bool) -> DisplayMonitor {

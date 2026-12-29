@@ -1,165 +1,36 @@
-# Claude Code Usage Monitor
+# Usage Monitor Lite
 
-![Windows](https://img.shields.io/badge/platform-Windows-blue)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+在 Windows 10/11 工作列即時顯示 **Claude Code**、**Codex** 與 **Antigravity**（Gemini + Claude/GPT 雙池）的用量與重置倒數，無須切換視窗查詢。
 
-A lightweight, open-source Windows taskbar widget for monitoring Claude Code usage limits and reset times. It can also display usage for Codex, Google Antigravity, OpenCode Go, Cursor, Grok Build, GitHub Copilot, and Mistral Vibe.
+## 解決的問題
 
-See the [user guide](USER_GUIDE.md) for theme customisation and everyday settings,
-or the [changelog](CHANGELOG.md) for version history and notable changes.
+原專案 [CodeZeno/Claude-Code-Usage-Monitor](https://github.com/CodeZeno/Claude-Code-Usage-Monitor) 採用 `egui` 與 DirectX 11 / DirectComposition 以支援主題編輯器與桌布元件，但僅作工作列監控時，執行檔與常駐記憶體占用較高。
+本專案保留原本的多服務輪詢與憑證處理邏輯，改以 **Rust + 純 Win32 GDI** 重寫介面，移除 GPU 與 GUI 框架依賴：
 
-![Claude Code Usage Monitor running in the Windows taskbar](.github/animation.gif)
+| 同機實測（Windows 11，三家同時輪詢） | 原版 v2.27.0 | Lite | 差異 |
+| :--- | ---: | ---: | ---: |
+| 執行檔大小 | 7.61 MB | **1.12 MB** | -85.3% |
+| Private Bytes | 18.70 MB | **5.15 MB** | -72.5% |
+| Working Set | 110.90 MB | **22.43 MB** | -79.8% |
+| 載入 GPU DLL（`d3d11` / `dxgi` / `dcomp`） | 有 | **無** | — |
 
-## Features
+> 以上為同台 Windows 11 本機實測結果，實際記憶體占用會依系統環境略有差異；Lite 於輪詢完成後主動精簡工作集，閒置時 Working Set 可再降至 4 MB 以下。
 
-- Displays current usage and time remaining until each limit resets
-- Counts usage up from zero or down from the full allowance, whichever you prefer
-- Supports Claude Code, Codex, Google Antigravity, OpenCode Go, Cursor, Grok Build, GitHub Copilot, and Mistral Vibe
-- Supports multiple accounts for Claude Code and Codex
-- Lives in the Windows taskbar with quick controls in the system tray
-- Supports multiple monitors and Windows startup
-- Includes configurable refresh intervals, providers, languages, and updates
-- Provides built-in themes and a visual Theme Studio for custom layouts
-- Collects no analytics or telemetry
+## 特色
 
-## Requirements
+- **無須額外登入、重隱私**：沿用本機各官方工具既有登入狀態、只連官方端點，無遙測（憑證續期或 Claude 備援查詢時可能發送極短請求）。
+- **原生工作列整合**：支援工作列嵌入、拖出成置頂懸浮卡與拖回吸附；Explorer 重啟後自動復原。
+- **3 種外觀與深淺色**：右鍵即時切換 Classic v1 / Fluent Quad / Classic Vertical，自動跟隨系統主題。
+- **單檔免安裝**：繁體中文右鍵選單與開機啟動開關，單一 `.exe` 複製即可執行。
 
-- Windows 10 or Windows 11
-- At least one supported provider installed and signed in
+## 編譯
 
-Claude Code credentials can be detected from the CLI, Claude desktop app, or WSL. Other providers are optional and can be enabled independently from the dashboard.
-
-## Installation
-
-Install the latest release with WinGet:
+需要 Windows 10/11 與 Rust MSVC 工具鏈：
 
 ```powershell
-winget install CodeZeno.ClaudeCodeUsageMonitor
+cargo build --release   # 產出 target\release\usage-monitor-lite.exe
 ```
 
-Alternatively, download `claude-code-usage-monitor.exe` from [GitHub Releases](https://github.com/CodeZeno/Claude-Code-Usage-Monitor/releases).
+## 授權與致謝
 
-Chocolatey packaging is prepared for publication to the community repository;
-availability depends on its first submission being approved. See
-[Chocolatey installation and release notes](docs/chocolatey.md) for commands,
-upgrade behavior, and publication details.
-
-See [updater verification](docs/updater.md) for the portable updater's integrity checks and trust boundary.
-
-## Usage
-
-Start the monitor:
-
-```powershell
-claude-code-usage-monitor
-```
-
-Open the settings dashboard directly:
-
-```powershell
-claude-code-usage-monitor --dashboard
-```
-
-Use the dashboard to select providers, change the refresh interval, choose a display, enable startup, or customize the widget. **Settings > Display > Usage direction** switches the default theme and other themes that support this setting between showing what has been used and what is left, with Used as the default. Selecting Remaining makes a fresh limit read 100% and drain as you work.
-
-Theme authors can opt in with `.display` bindings, including `{claude.session.display:usage_line}` and `{claude.session.display:usage_badge}`. Existing `.percentage`, `.remaining`, and unsuffixed usage summaries keep their meaning; warning thresholds should continue to use `.percentage`.
-
-In the default theme, left-click a provider tray icon to show or hide the widget and right-click it to open the menu.
-
-## Provider setup
-
-| Provider | Setup |
-| --- | --- |
-| Claude Code | Sign in with the Claude Code CLI or desktop app. Windows and WSL credentials are detected automatically. |
-| Codex | Install and sign in to the Codex CLI, then enable Codex in **Providers**. |
-| Google Antigravity | Sign in to Antigravity, then enable it in **Providers**. |
-| OpenCode Go | Connect an OpenCode Go account, configure the credentials described below, then enable OpenCode in **Providers**. |
-| Cursor | Sign in to Cursor, then enable it in **Providers**. The local session is detected automatically. |
-| Grok Build | Run `grok login` in the Grok Build CLI, then enable Grok in **Providers**. The signed-in session is detected automatically. |
-| GitHub Copilot | Sign in with the Copilot CLI (`copilot`, then `/login`) or the GitHub CLI (`gh auth login`), then enable Copilot in **Providers**. The stored login is detected automatically. |
-| Mistral Vibe | Run `vibe` and sign in when it asks, then enable Mistral in **Providers**. The stored key is detected automatically. |
-
-For OpenCode Go, set `OPENCODE_GO_WORKSPACE_ID` and `OPENCODE_GO_AUTH_COOKIE`, or create `%APPDATA%\opencode-go\config.json`:
-
-```json
-{
-  "workspaceId": "wrk_01...",
-  "authCookie": "__Host-console_session=your-session-cookie-value"
-}
-```
-
-The workspace ID is part of the OpenCode Go console URL: `https://opencode.ai/console/<workspaceId>/go`. Copy the `__Host-console_session` cookie from an authenticated `opencode.ai` browser session, including its name as shown above. A full Cookie header containing `__Host-console_session` or the legacy `auth` cookie is also accepted unchanged; no empty `auth=;` prefix is needed. A bare `st_` session value without the cookie name is sent as `__Host-console_session`, and other bare values as the legacy `auth` cookie. If OpenCode Go still asks you to sign in, the `--diagnose` log names the cookies that were sent; an old sealed `Fe26.2**` value no longer works, so copy the current `__Host-console_session` cookie again. These formats work for both `authCookie` and `OPENCODE_GO_AUTH_COOKIE`. Set `OPENCODE_GO_CONFIG_FILE` to use a different config path. The monitor reads usage from the console JSON API using this workspace ID and cookie.
-
-For Cursor, `CURSOR_SESSION_TOKEN` can override the automatically detected local session.
-
-Grok Build usage comes from the session the CLI stores in `%USERPROFILE%\.grok\auth.json`, read through the same billing endpoint as the CLI's own `/usage` panel. Set `GROK_HOME` if the CLI keeps its home directory elsewhere. Only xAI sign-in entries are used; corporate identity-provider tokens and stored API keys are excluded. A bare `XAI_API_KEY` is not enough: the shared weekly allowance is only readable with a signed-in session. Grok reports one pool per billing period rather than a five-hour window, so the monitor shows it on the long-window row alongside the other providers, leaving the short-window row empty. On-demand spending replaces the pool on that row once any is used, as it already does for Claude Code and Codex.
-
-GitHub Copilot usage comes from `api.github.com/copilot_internal/user`, the endpoint Copilot's own editors and CLI read. The monitor uses the first GitHub login that endpoint accepts, in this order: the `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` environment variable, the Copilot CLI login, then the GitHub CLI login, both read from Windows Credential Manager. Copilot spends one premium-request pool per calendar month, so the monitor shows it on the long-window row and leaves the short-window row empty. Metered chat and completion allowances, as on Copilot Free, are available to themes through `copilot.limits.chat` and `copilot.limits.completions`.
-
-Mistral Vibe usage comes from `api.mistral.ai/v1/billing/budget`, the endpoint the Vibe CLI reads for its own usage display. The monitor uses the first key that endpoint accepts, in this order: the `MISTRAL_API_KEY` environment variable, the `.env` file Vibe writes in `%USERPROFILE%\.vibe` (or `VIBE_HOME`), then the key Vibe stores in Windows Credential Manager. The Vibe allowance is one pool per billing month, so the monitor shows it on the long-window row and leaves the short-window row empty. If the key's workspace role cannot read billing, Mistral refuses the request and the monitor shows that error; `--diagnose` logs which key was tried.
-
-## Data and privacy
-
-The monitor reads local sign-in credentials for enabled providers and sends usage requests directly to their official services. It has no backend service, collects no telemetry, and does not upload credentials or project files.
-
-Credentials are read without modifying the provider files that contain them. When Grok Build rejects a stored token, the monitor asks the Grok CLI to refresh its own session rather than rewriting `auth.json` itself. OpenCode Go credentials saved in a JSON configuration file are plain text and should be protected like a browser session cookie.
-
-## Troubleshooting
-
-Hover over the tray icon for the latest failure reason, or check the account
-status under **Settings > Providers > Accounts**. Missing credentials, expired
-or rejected logins, network failures, HTTP errors, and unexpected usage responses
-have distinct messages. Sign in again using the Claude desktop app or the CLI
-that owns the affected account, then refresh the monitor.
-
-Open **Diagnostics** in the dashboard and enable recording to inspect or copy
-polling errors. Logging is optional; enable it before reproducing the problem.
-
-Run diagnostics with:
-
-```powershell
-claude-code-usage-monitor --diagnose
-```
-
-The diagnostic log is written to `%TEMP%\claude-code-usage-monitor.log`. Application settings are stored in `%APPDATA%\ClaudeCodeUsageMonitor\settings.json`.
-
-If the app unexpectedly closes because of a Rust panic, it automatically appends
-the panic message, source location, and thread details to the same log, even when
-diagnostic recording is off. Copy the log before starting a new `--diagnose`
-session, which clears it. Review and redact credentials, account identifiers,
-and personal information before sharing relevant excerpts in a crash report.
-Report suspected vulnerabilities privately using [SECURITY.md](SECURITY.md).
-
-## Build from source
-
-Install [Rust via rustup](https://www.rust-lang.org/tools/install), then run:
-
-```powershell
-cargo build --release
-```
-
-The repository pins Rust 1.95.0 in `rust-toolchain.toml`; rustup automatically
-selects this version. CI uses the same version. When upgrading Rust, update
-`rust-toolchain.toml`, `.github/workflows/release.yml`, and the `rust-version`
-in `Cargo.toml` together.
-
-The executable will be created at `target\release\claude-code-usage-monitor.exe`.
-
-Windows MSVC builds statically link the C runtime through `.cargo/config.toml`,
-including release builds in CI. The executable does not require a separate
-Microsoft Visual C++ Redistributable installation; it still uses built-in Windows
-system libraries.
-
-See [dependency security](docs/dependency-security.md) for automated dependency
-updates, CI security checks, and the commands to run those checks locally.
-
-## Contributing and community
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, reporting bugs,
-and submitting pull requests, and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
-For suspected vulnerabilities or credential exposure, use the private reporting
-instructions in our [security policy](SECURITY.md).
-
-## License
-
-Licensed under the [MIT License](LICENSE).
+本專案為個人非官方輕量改編版，依 [MIT License](LICENSE) 釋出；輪詢與憑證引擎改編自 [CodeZeno/Claude-Code-Usage-Monitor](https://github.com/CodeZeno/Claude-Code-Usage-Monitor)。
